@@ -1,42 +1,34 @@
-# 🔬 NEU Surface Defect Inspector
+[English](README.en.md)
 
-Aplicación de visión por computadora que **clasifica y localiza defectos superficiales en láminas de acero**. Se sube una imagen, dos redes neuronales la analizan y la app muestra qué defecto es, dónde está y si ambas redes coinciden.
+# Detector de defectos en acero
 
-Proyecto de suficiencia del curso de Inteligencia Artificial.
+Esta app recibe la foto de una lámina de acero, identifica el tipo de defecto y marca dónde está. Usa dos redes neuronales y avisa cuando no se ponen de acuerdo. Es el proyecto de suficiencia del curso de Inteligencia Artificial.
 
 ![Resultado de un análisis en la app](docs/img/interfaz_resultado.png)
 
-| | Modelo | Resultado principal |
+| Tarea | Modelo | Resultado |
 |---|---|---|
-| **Clasificador** | EfficientNet-B0 | **99,63 % de accuracy** en test (269 de 270 imágenes) |
-| **Detector** | YOLOv8s | **mAP@50 de 0,733** en validación |
+| Clasificar el defecto | EfficientNet-B0 | 99,63 % de accuracy en test (269 de 270 imágenes) |
+| Localizarlo | YOLOv8s | mAP@50 de 0,733 en validación |
 
-## Contenido
+## Instalación
 
-- [Ejecutar la app](#ejecutar-la-app)
-- [Cómo funciona](#cómo-funciona)
-- [Detecciones reales](#detecciones-reales)
-- [Resultados](#resultados)
-- [Limitaciones](#limitaciones)
-- [Estructura del repositorio](#estructura-del-repositorio)
-- [Entrenamiento](#entrenamiento)
-
-## Ejecutar la app
-
-Los dos modelos entrenados vienen incluidos: no hace falta entrenar ni descargar el dataset.
+Los modelos entrenados ya están en el repositorio, así que no necesitas el dataset.
 
 ### Windows
 
 1. Instala [Python](https://www.python.org/downloads/) 3.10, 3.11, 3.12 o 3.13.
-2. Descarga el repositorio: **Code → Download ZIP** y descomprímelo, o bien:
+2. Descarga el repositorio desde **Code > Download ZIP** y descomprímelo, o clónalo:
    ```bash
    git clone https://github.com/JoseH1105/NeuDefect_Classifier_Detector.git
    ```
-3. Haz doble clic en **`Abrir_App.bat`**.
+3. Haz doble clic en `Abrir_App.bat`.
 
-La primera vez instala las dependencias en una carpeta `.venv`, lo que puede tardar varios minutos: con GPU NVIDIA descarga unos 3 GB. Después, la app se abre en `http://localhost:7860`. Para cerrarla, cierra la ventana negra.
+La primera vez tarda varios minutos porque instala las dependencias en la carpeta `.venv` (unos 3 GB si tienes una GPU NVIDIA). Al terminar abre la app en `http://localhost:7860`. Para cerrarla, cierra la ventana negra.
 
-### Linux, macOS o instalación manual
+### Linux y macOS
+
+Estos pasos también sirven para instalarla a mano en Windows.
 
 ```bash
 python3 -m venv .venv
@@ -45,38 +37,25 @@ pip install -r requirements.txt
 python app.py
 ```
 
-La app usa la GPU si PyTorch la detecta; si no, usa la CPU.
+Si PyTorch no detecta una GPU, la app trabaja con la CPU.
 
-## Cómo funciona
+## Uso
 
 ![Pantalla inicial de la app](docs/img/interfaz_inicio.png)
 
-1. **Carga una imagen**: arrástrala, súbela, pégala o elige uno de los ejemplos incluidos.
-2. **Ajusta el umbral de confianza** si lo necesitas. Con un valor bajo el detector marca más regiones, pero se equivoca más. El valor por defecto es 0,40.
-3. **Pulsa «Analizar imagen»**.
+Arrastra, sube o pega una imagen, o elige uno de los ejemplos. Después pulsa **Analizar imagen**.
 
-La app ejecuta tres etapas:
+El clasificador elige uno de los seis defectos y muestra la probabilidad de cada uno. El detector busca las regiones defectuosas y las dibuja con su confianza y sus coordenadas. Al final, la app compara las dos respuestas:
 
-```mermaid
-flowchart LR
-    A[Imagen] --> B["1. Clasificación<br/>EfficientNet-B0"]
-    A --> C["2. Detección<br/>YOLOv8s"]
-    B -->|clase y probabilidades| D["3. Coherencia"]
-    C -->|regiones y confianza| D
-    D --> E[Resultado]
-```
+| Aviso | Significado |
+|---|---|
+| ✅ Coinciden | Al menos una región detectada es de la clase que eligió el clasificador |
+| ❌ Discrepancia | Todas las regiones son de otras clases. Conviene revisar la imagen |
+| ⚠️ Sin región | El detector no encontró nada |
 
-| Etapa | Qué hace | Qué muestra |
-|---|---|---|
-| **1. Clasificación** | Decide cuál de los seis defectos aparece en la imagen | Clase, confianza y gráfico de probabilidades |
-| **2. Detección** | Localiza cada región defectuosa | Imagen con recuadros, confianza y coordenadas |
-| **3. Coherencia** | Compara la respuesta de ambas redes | Uno de los tres avisos siguientes |
+El umbral de confianza viene en 0,40. Si lo bajas, el detector marca más regiones y también se equivoca más.
 
-- ✅ **Coinciden**: alguna región detectada es de la clase que dio el clasificador.
-- ❌ **Discrepancia**: el detector encontró solo defectos de otras clases. Conviene revisar la imagen.
-- ⚠️ **Sin región**: el clasificador dio una clase, pero el detector no localizó nada.
-
-### Defectos que reconoce
+### Defectos
 
 | Clase | Descripción |
 |---|---|
@@ -87,45 +66,47 @@ flowchart LR
 | `rolled-in_scale` | Óxido o cascarilla incrustada en caliente |
 | `scratches` | Rayaduras lineales por fricción |
 
-## Detecciones reales
+## Ejemplos
 
-Salidas de la app con el umbral por defecto. El clasificador no vio estas imágenes al entrenar; el detector pudo haber visto algunas, así que ilustran el funcionamiento y no miden su precisión. Están en [`ejemplos/`](ejemplos/) para que puedas repetirlas.
+Estas imágenes salen de la app con el umbral en 0,40. El porcentaje es la confianza del clasificador. Los originales están en [`ejemplos/`](ejemplos/).
 
 | `crazing` | `inclusion` | `patches` |
 |:---:|:---:|:---:|
 | ![crazing](docs/img/detecciones/crazing.png) | ![inclusion](docs/img/detecciones/inclusion.png) | ![patches](docs/img/detecciones/patches.png) |
-| Clasificador: 99,5 % | Clasificador: 86,4 % | Clasificador: 99,9 % |
+| 99,5 % | 86,4 % | 99,9 % |
 | **`pitted_surface`** | **`rolled-in_scale`** | **`scratches`** |
 | ![pitted_surface](docs/img/detecciones/pitted_surface.png) | ![rolled-in_scale](docs/img/detecciones/rolled-in_scale.png) | ![scratches](docs/img/detecciones/scratches.png) |
-| Clasificador: 98,9 % | Clasificador: 99,0 % | Clasificador: 99,6 % |
+| 98,9 % | 99,0 % | 99,6 % |
+
+El clasificador no vio ninguna de estas imágenes durante el entrenamiento. El detector pudo haber visto algunas, por lo que no sirven para medir su precisión.
 
 <details>
-<summary><b>Ver otro análisis completo en la interfaz</b></summary>
+<summary>Ver un análisis de <code>scratches</code> en la interfaz</summary>
 
 ![Análisis de una rayadura en la app](docs/img/interfaz_scratches.png)
 
 </details>
 
-### Un caso difícil
+### Un error
 
 <img src="docs/img/detecciones/caso_dificil.png" width="320" alt="Imagen con rayaduras e inclusiones detectadas">
 
-Es el **único error del clasificador en las 270 imágenes de test**. La etiqueta real es `scratches`, pero respondió `inclusion` con solo un 53 % de confianza. El detector sí marcó las dos rayaduras, aunque también propuso dos inclusiones. Como una de ellas coincide con el clasificador, la app indica ✅: la coherencia ayuda a detectar fallos, pero no garantiza que la respuesta sea correcta.
+Esta es la única imagen de test que el clasificador falló. Es `scratches` y respondió `inclusion`, con un 53 % de confianza. El detector encontró las dos rayaduras, pero añadió dos inclusiones. Como eso bastó para coincidir con el clasificador, la app mostró ✅. Las dos redes pueden estar de acuerdo y equivocarse.
 
 ## Resultados
 
-Los modelos usan [NEU Surface Defect Database](https://www.kaggle.com/datasets/kaustubhdikshit/neu-surface-defect-database): 1.800 imágenes de 200×200 píxeles, 300 por clase.
+Los modelos se entrenaron con [NEU Surface Defect Database](https://www.kaggle.com/datasets/kaustubhdikshit/neu-surface-defect-database), que tiene 1.800 imágenes de 200×200 píxeles, 300 por clase.
 
-### Clasificador: EfficientNet-B0
+### Clasificador
 
 | Métrica | Valor |
-|---|---|
-| **Accuracy en test** (270 imágenes no vistas) | **99,63 %** |
+|---|---:|
+| Accuracy en test | 99,63 % |
 | F1 macro en test | 0,9963 |
-| Accuracy en validación cruzada de 5 particiones* | 98,30 % ± 0,76 % |
+| Accuracy en validación cruzada (5 particiones) | 98,30 % ± 0,76 % |
 | Parámetros | 4,0 millones |
 
-\* Con el encoder congelado, una versión más simple que el modelo final. Muestra que el resultado no depende de una partición afortunada.
+Resultados en test por clase:
 
 | Clase | Precisión | Recall | F1 | Imágenes |
 |---|---:|---:|---:|---:|
@@ -136,74 +117,71 @@ Los modelos usan [NEU Surface Defect Database](https://www.kaggle.com/datasets/k
 | `rolled-in_scale` | 1,000 | 1,000 | 1,000 | 45 |
 | `scratches` | 1,000 | 0,978 | 0,989 | 45 |
 
-Los datos se dividieron en 70 % entrenamiento, 15 % validación y 15 % test, manteniendo juntas las imágenes consecutivas para que las casi idénticas no quedaran repartidas. `inclusion` y `scratches` son las clases que más se confunden, también en la validación cruzada (F1 de 0,96 en ambas).
+El 70 % de las imágenes se usó para entrenar, el 15 % para validar y el 15 % para test. Las imágenes consecutivas de NEU se parecen mucho, así que se mantuvieron en el mismo grupo.
+
+La validación cruzada usó una versión más simple del modelo, con el encoder congelado. Su resultado indica que el accuracy no depende de una partición favorable. También ahí las clases más difíciles fueron `inclusion` y `scratches`, con un F1 de 0,96.
 
 ![Curvas de entrenamiento del clasificador](entrenamiento/results/classifier/curvas_entrenamiento.png)
 
-### Detector: YOLOv8s
+### Detector
 
-| Métrica (validación) | Valor |
-|---|---|
-| **mAP@50** | **0,733** |
+| Métrica en validación | Valor |
+|---|---:|
+| mAP@50 | 0,733 |
 | mAP@50-95 | 0,42 |
 | Precisión | 0,72 |
 | Recall | 0,69 |
 | Parámetros | 11,1 millones |
 
-| Clase | AP@50 | Lectura |
-|---|---:|---|
-| `scratches` | 0,957 | Excelente |
-| `patches` | 0,920 | Excelente |
-| `inclusion` | 0,825 | Bueno |
-| `pitted_surface` | 0,749 | Aceptable |
-| `rolled-in_scale` | 0,527 | Débil |
-| `crazing` | 0,417 | Débil |
+| Clase | AP@50 |
+|---|---:|
+| `scratches` | 0,957 |
+| `patches` | 0,920 |
+| `inclusion` | 0,825 |
+| `pitted_surface` | 0,749 |
+| `rolled-in_scale` | 0,527 |
+| `crazing` | 0,417 |
 
-Detecta bien los defectos de bordes definidos. Le cuestan `crazing` y `rolled-in_scale`, que son texturas difusas sin un límite claro. La matriz de confusión lo confirma: casi nunca confunde una clase con otra; su fallo habitual es **no marcar** la región (44 % de las de `crazing`).
+Funciona mejor con defectos de borde definido. `crazing` y `rolled-in_scale` son texturas difusas y no siempre está claro dónde terminan. Según la matriz de confusión, el detector casi nunca confunde una clase con otra. Lo habitual es que deje regiones sin marcar, como el 44 % de las de `crazing`.
 
-| Curva precisión-recall | Matriz de confusión |
+| Precisión y recall | Matriz de confusión |
 |:---:|:---:|
-| ![Curva precisión-recall](entrenamiento/results/detector/BoxPR_curve.png) | ![Matriz de confusión](entrenamiento/results/detector/confusion_matrix_normalized.png) |
+| ![Curva de precisión y recall](entrenamiento/results/detector/BoxPR_curve.png) | ![Matriz de confusión](entrenamiento/results/detector/confusion_matrix_normalized.png) |
 
 ### Velocidad
 
-Unos **14 ms por imagen** entre ambas redes (7,3 ms el clasificador y 6,6 ms el detector) en una NVIDIA RTX 5060, sin contar la interfaz.
+En una NVIDIA RTX 5060, las dos redes tardan unos 14 ms por imagen: 7,3 ms el clasificador y 6,6 ms el detector. La interfaz no está incluida.
 
 <details>
-<summary><b>¿Qué significa cada métrica?</b></summary>
+<summary>Qué mide cada métrica</summary>
 
-- **Accuracy**: porcentaje de imágenes clasificadas correctamente.
-- **Precisión**: de lo que el modelo señaló, cuánto era correcto.
-- **Recall**: de los defectos que había, cuántos encontró.
-- **F1**: equilibrio entre precisión y recall; 1 es perfecto.
-- **IoU**: cuánto se solapan el recuadro predicho y el real.
-- **mAP@50**: calidad media de la detección, dando por bueno un recuadro con IoU de al menos 0,50.
-- **mAP@50-95**: lo mismo, pero promediando exigencias de IoU de 0,50 a 0,95. Mide lo ajustados que son los recuadros.
+| Métrica | Qué mide |
+|---|---|
+| Accuracy | Porcentaje de imágenes bien clasificadas |
+| Precisión | De lo que el modelo señaló, cuánto era correcto |
+| Recall | De los defectos que había, cuántos encontró |
+| F1 | Media armónica de precisión y recall. El máximo es 1 |
+| IoU | Cuánto se solapan el recuadro predicho y el real |
+| mAP@50 | Calidad media de la detección si se acepta un IoU de 0,50 o más |
+| mAP@50-95 | La misma media con umbrales de IoU de 0,50 a 0,95 |
 
 </details>
 
-## Limitaciones
+## Límites
 
-- **Siempre responde uno de los seis defectos.** No existe la clase «sin defecto»: ante una lámina sana o una foto cualquiera, también elegirá una.
-- **Pierde rendimiento fuera de NEU.** En 1.297 imágenes externas, el detector no encontró nada en el 24 %. Como no estaban etiquetadas, no se puede calcular su accuracy.
-- **Las métricas del detector son de validación, no de test.** El mismo conjunto sirvió para elegir la mejor versión del modelo, así que pueden ser algo optimistas. Volver a evaluarlo con las divisiones actuales da cerca de 0,90, pero no es válido: se entrenó con una división anterior y ya vio muchas de esas imágenes.
-- **Es un proyecto académico**, no un sistema de control de calidad certificado.
+- La app siempre elige uno de los seis defectos, aunque la lámina esté sana o la foto sea de otra cosa.
+- Fuera de NEU rinde peor. En 1.297 imágenes externas, el detector no encontró nada en el 24 %. No estaban etiquetadas, así que no hay accuracy.
+- Las cifras del detector pueden ser algo optimistas, porque la validación también se usó para elegir la mejor versión del modelo. Con las divisiones actuales el mAP@50 sube a cerca de 0,90, pero ese valor no es válido: el detector se entrenó con otra división y ya vio muchas de esas imágenes.
+- Es un trabajo académico y no está certificado para control de calidad.
 
-## Estructura del repositorio
+## Archivos
 
-```
-├── Abrir_App.bat          ← Doble clic para usar la app (Windows)
-├── Instalar.bat           ← Instala las dependencias
-├── app.py                 ← La aplicación
-├── requirements.txt
-├── models/
-│   ├── classifier/        ← efficientnet_b0_neu.pth
-│   └── detector/          ← best.pt (YOLOv8s)
-├── ejemplos/              ← Una imagen de prueba por clase
-├── docs/img/              ← Imágenes de este README
-└── entrenamiento/         ← Código y resultados del entrenamiento (consulta)
-```
-
-## Entrenamiento
-
-Todo el proceso, desde preparar los datos hasta validar los modelos, está en [`entrenamiento/`](entrenamiento/). **No es necesario para usar la app.**
+| Ruta | Contenido |
+|---|---|
+| `Abrir_App.bat` | Abre la app en Windows |
+| `Instalar.bat` | Instala las dependencias |
+| `app.py` | Código de la app |
+| `models/` | Los dos modelos entrenados |
+| `ejemplos/` | Una imagen de prueba por clase |
+| `docs/img/` | Imágenes de este README |
+| [`entrenamiento/`](entrenamiento/) | Código y resultados del entrenamiento. La app no lo necesita |
