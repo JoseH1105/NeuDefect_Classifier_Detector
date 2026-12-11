@@ -1,16 +1,10 @@
-# requirements.txt
-# Dependencias del proyecto NEU Surface Defect Detection
-
+# Dependencias para ejecutar la app
+# (Instalar.bat instala antes PyTorch con soporte para GPU si la hay)
 torch>=2.0.0
 torchvision>=0.15.0
-ultralytics>=8.0.0
+ultralytics>=8.1.0
+gradio>=6.0.0
 opencv-python>=4.8.0
-albumentations>=1.3.0
-scikit-learn>=1.3.0
-gradio>=4.0.0
 matplotlib>=3.7.0
 numpy>=1.24.0
-pandas>=2.0.0
-tqdm>=4.65.0
-kaggle>=1.5.16
-PyYAML>=6.0
+pillow>=10.0.0

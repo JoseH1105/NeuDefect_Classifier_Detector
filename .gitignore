@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.gradio/
+entrenamiento/data/
+entrenamiento/logs/
+entrenamiento/runs/
+*.cache
+yolov8*.pt
+yolo26*.pt
+kaggle.json

@@ -1,0 +1,14 @@
+Intervalo de confianza de Wilson 95% sobre accuracy en validación
+=================================================================
+
+Modelo                    : EfficientNet-B0 (dropout=0.3)
+Aciertos                  : 270
+Total                     : 270
+Accuracy puntual          : 1.0000
+IC Wilson 95 % (inferior) : 0.9860
+IC Wilson 95 % (superior) : 1.0000
+
+Interpretación:
+  Con 95 % de confianza, la accuracy verdadera del clasificador
+  sobre la población de imágenes NEU se encuentra en el rango
+  [0.9860, 1.0000].

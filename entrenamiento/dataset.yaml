@@ -5,6 +5,7 @@
 path: data/processed        # Ruta raíz del dataset procesado
 train: images/train
 val: images/val
+test: images/test            # Split de test independiente (70/15/15)
 
 nc: 6                        # Número de clases
 

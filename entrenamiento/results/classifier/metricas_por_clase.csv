@@ -1,0 +1,7 @@
+Clase,Precision,Recall,F1-score,Support
+crazing,1.0000,1.0000,1.0000,45
+inclusion,1.0000,1.0000,1.0000,45
+patches,1.0000,1.0000,1.0000,45
+pitted_surface,1.0000,1.0000,1.0000,45
+rolled-in_scale,1.0000,1.0000,1.0000,45
+scratches,1.0000,1.0000,1.0000,45

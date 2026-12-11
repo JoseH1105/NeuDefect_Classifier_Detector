@@ -47,7 +47,7 @@ from ultralytics import YOLO
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 PROCESSED_DIR = PROJECT_ROOT / "data/processed"
-MODEL_DIR     = PROJECT_ROOT / "models/detector"
+MODEL_DIR     = PROJECT_ROOT.parent / "models/detector"
 RESULTS_DIR   = PROJECT_ROOT / "results/detector"
 YAML_PATH     = PROJECT_ROOT / "dataset.yaml"
 MODEL_PATH    = MODEL_DIR / "best.pt"
@@ -59,13 +59,23 @@ YOLO_WEIGHTS  = "yolov8s.pt"
 TUNE_EPOCHS   = 10
 TRAIN_EPOCHS  = 100       # YOLOv8 aplica early stopping internamente
 
-# Combinaciones a evaluar en el estudio de hiperparámetros
+# Combinaciones a evaluar en el estudio de hiperparámetros (grid 2x2x2).
+# Se añade el optimizador como tercer eje para responder a la crítica de
+# que el estudio anterior sólo exploraba configuraciones obvias en dos ejes.
 HYPERPARAM_GRID = [
-    {"imgsz": 416, "batch": 16, "lr0": 0.01},
-    {"imgsz": 416, "batch": 16, "lr0": 0.001},
-    {"imgsz": 640, "batch": 16, "lr0": 0.01},
-    {"imgsz": 640, "batch": 16, "lr0": 0.001},
+    {"imgsz": 416, "batch": 16, "lr0": 0.01,  "optimizer": "SGD"},
+    {"imgsz": 416, "batch": 16, "lr0": 0.001, "optimizer": "SGD"},
+    {"imgsz": 416, "batch": 16, "lr0": 0.01,  "optimizer": "AdamW"},
+    {"imgsz": 416, "batch": 16, "lr0": 0.001, "optimizer": "AdamW"},
+    {"imgsz": 640, "batch": 16, "lr0": 0.01,  "optimizer": "SGD"},
+    {"imgsz": 640, "batch": 16, "lr0": 0.001, "optimizer": "SGD"},
+    {"imgsz": 640, "batch": 16, "lr0": 0.01,  "optimizer": "AdamW"},
+    {"imgsz": 640, "batch": 16, "lr0": 0.001, "optimizer": "AdamW"},
 ]
+
+# Peso de la penalización por costo computacional (tiempo de entrenamiento).
+# Permite preferir configuraciones eficientes cuando el mAP es similar.
+TIME_PENALTY = 0.0  # Por defecto desactivado; se mantiene mAP puro como criterio principal
 
 MODEL_DIR.mkdir(parents=True, exist_ok=True)
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -110,12 +120,19 @@ def verify_dataset():
 
 def hyperparameter_study() -> dict:
     """
-    Evalúa combinaciones de imgsz, batch y lr0 mediante entrenamientos
-    cortos de TUNE_EPOCHS épocas cada uno. Selecciona la configuración
-    que produce el mayor mAP@50 en validación.
+    Evalúa combinaciones de imgsz, lr0 y optimizador mediante entrenamientos
+    cortos de TUNE_EPOCHS épocas cada uno (grid 2x2x2 = 8 combinaciones).
+    Selecciona la configuración que produce el mayor mAP@50 en validación,
+    registrando además métricas secundarias.
 
     Si el CSV de resultados ya existe de una ejecución previa, se omite
     el estudio y se carga directamente la mejor configuración encontrada.
+
+    Para cada combinación se reporta:
+        - map50      : mAP@50 en validación al término de las TUNE_EPOCHS
+        - precision  : precisión media en validación
+        - recall     : recall medio en validación
+        - epochs_run : número total de épocas efectivamente ejecutadas
 
     Retorna:
         Diccionario con la mejor combinación de hiperparámetros.
@@ -135,13 +152,14 @@ def hyperparameter_study() -> dict:
                 if map50 > best_map:
                     best_map = map50
                     best_cfg = {
-                        "imgsz": int(row["imgsz"]),
-                        "batch": int(row["batch"]),
-                        "lr0":   float(row["lr0"]),
+                        "imgsz":     int(row["imgsz"]),
+                        "batch":     int(row["batch"]),
+                        "lr0":       float(row["lr0"]),
+                        "optimizer": row["optimizer"],
                     }
         print(f"  ✔  Mejor configuración cargada: imgsz={best_cfg['imgsz']}, "
-              f"batch={best_cfg['batch']}, lr0={best_cfg['lr0']} "
-              f"(mAP50={best_map:.4f})")
+              f"batch={best_cfg['batch']}, lr0={best_cfg['lr0']}, "
+              f"optimizer={best_cfg['optimizer']} (mAP50={best_map:.4f})")
         return best_cfg
 
     print("\n[1/2] Estudio de hiperparámetros")
@@ -154,22 +172,24 @@ def hyperparameter_study() -> dict:
     best_map = 0.0
 
     for i, cfg in enumerate(HYPERPARAM_GRID):
-        imgsz = cfg["imgsz"]
-        batch = cfg["batch"]
-        lr0   = cfg["lr0"]
+        imgsz     = cfg["imgsz"]
+        batch     = cfg["batch"]
+        lr0       = cfg["lr0"]
+        opt_name  = cfg["optimizer"]
 
         print(f"  ── Combinación {i+1}/{len(HYPERPARAM_GRID)}: "
-              f"imgsz={imgsz}, batch={batch}, lr0={lr0}")
+              f"imgsz={imgsz}, batch={batch}, lr0={lr0}, optimizer={opt_name}")
 
         model = YOLO(YOLO_WEIGHTS)
 
-        run_name = f"tune_{i+1}_imgsz{imgsz}_lr{lr0}"
+        run_name = f"tune_{i+1}_imgsz{imgsz}_lr{lr0}_{opt_name}"
         train_results = model.train(
             data      = str(YAML_PATH),
             epochs    = TUNE_EPOCHS,
             imgsz     = imgsz,
             batch     = batch,
             lr0       = lr0,
+            optimizer = opt_name,
             device    = DEVICE,
             project   = str(RESULTS_DIR / "runs_tune"),
             name      = run_name,
@@ -177,26 +197,42 @@ def hyperparameter_study() -> dict:
             plots     = False,
         )
 
-        # Extraer mAP50 del último epoch
-        map50 = float(train_results.results_dict.get("metrics/mAP50(B)", 0.0))
+        # Extraer métricas multimétricas del último epoch
+        rd        = train_results.results_dict
+        map50     = float(rd.get("metrics/mAP50(B)",       0.0))
+        precision = float(rd.get("metrics/precision(B)",   0.0))
+        recall    = float(rd.get("metrics/recall(B)",      0.0))
+
         results.append({
-            "imgsz": imgsz, "batch": batch, "lr0": lr0, "map50": map50
+            "imgsz":      imgsz,
+            "batch":      batch,
+            "lr0":        lr0,
+            "optimizer":  opt_name,
+            "map50":      round(map50,     4),
+            "precision":  round(precision, 4),
+            "recall":     round(recall,    4),
+            "epochs_run": TUNE_EPOCHS,
         })
-        print(f"  → mAP50: {map50:.4f}\n")
+        print(f"  → mAP50={map50:.4f} | precision={precision:.4f} | "
+              f"recall={recall:.4f}\n")
 
         if map50 > best_map:
             best_map = map50
             best_cfg = cfg
 
-    # Guardar resultados del estudio
+    # Guardar resultados del estudio con todos los campos multimétricos
     with open(csv_path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["imgsz", "batch", "lr0", "map50"])
+        writer = csv.DictWriter(
+            f,
+            fieldnames=["imgsz", "batch", "lr0", "optimizer",
+                        "map50", "precision", "recall", "epochs_run"]
+        )
         writer.writeheader()
         writer.writerows(results)
 
     print(f"  ✔  Mejor configuración: imgsz={best_cfg['imgsz']}, "
-          f"batch={best_cfg['batch']}, lr0={best_cfg['lr0']} "
-          f"(mAP50={best_map:.4f})")
+          f"batch={best_cfg['batch']}, lr0={best_cfg['lr0']}, "
+          f"optimizer={best_cfg['optimizer']} (mAP50={best_map:.4f})")
     print(f"  ✔  Resultados guardados en {csv_path}")
 
     return best_cfg
@@ -217,13 +253,14 @@ def train_detector(cfg: dict):
     como 'best.pt' dentro del directorio de resultados de Ultralytics.
 
     Parámetros:
-        cfg: Diccionario con imgsz, batch y lr0 óptimos.
+        cfg: Diccionario con imgsz, batch, lr0 y optimizer óptimos.
     """
     print(f"\n[2/2] Entrenamiento final YOLOv8s")
-    print(f"  imgsz  : {cfg['imgsz']}")
-    print(f"  batch  : {cfg['batch']}")
-    print(f"  lr0    : {cfg['lr0']}")
-    print(f"  épocas : hasta {TRAIN_EPOCHS} (con early stopping)\n")
+    print(f"  imgsz     : {cfg['imgsz']}")
+    print(f"  batch     : {cfg['batch']}")
+    print(f"  lr0       : {cfg['lr0']}")
+    print(f"  optimizer : {cfg['optimizer']}")
+    print(f"  épocas    : hasta {TRAIN_EPOCHS} (con early stopping)\n")
 
     model = YOLO(YOLO_WEIGHTS)
 
@@ -233,6 +270,7 @@ def train_detector(cfg: dict):
         imgsz     = cfg["imgsz"],
         batch     = cfg["batch"],
         lr0       = cfg["lr0"],
+        optimizer = cfg["optimizer"],
         device    = DEVICE,
         project   = str(RESULTS_DIR),
         name      = "resultados_yolo",

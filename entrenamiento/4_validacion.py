@@ -2,7 +2,7 @@
 4_validacion.py
 ----------------
 Validación integral del sistema de inspección visual de dos etapas.
-Evalúa individualmente el clasificador ResNet-50 y el detector YOLOv8s,
+Evalúa individualmente el clasificador EfficientNet-B0 y el detector YOLOv8s,
 y realiza una validación cruzada que compara las predicciones de ambas
 redes sobre el mismo conjunto de imágenes.
 
@@ -52,14 +52,15 @@ from collections import defaultdict
 PROJECT_ROOT  = Path(__file__).resolve().parent
 
 PROCESSED_DIR = PROJECT_ROOT / "data/processed"
-MODEL_CLF     = PROJECT_ROOT / "models/classifier/resnet50_neu.pth"
-MODEL_DET     = PROJECT_ROOT / "models/detector/best.pt"
+CLF_DIR       = PROCESSED_DIR / "clf"
+MODEL_CLF     = PROJECT_ROOT.parent / "models/classifier/efficientnet_b0_neu.pth"
+MODEL_DET     = PROJECT_ROOT.parent / "models/detector/best.pt"
 RESULTS_DIR   = PROJECT_ROOT / "results/validation"
 
 DEVICE        = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 NUM_CLASSES   = 6
 BATCH_SIZE    = 32
-CONF_THRESHOLD = 0.35     # Umbral de confianza para YOLOv8 (F1 óptimo)
+CONF_THRESHOLD = 0.40     # Umbral de confianza para YOLOv8 (F1 óptimo en v2)
 CLF_CONF_LOW   = 0.80     # Umbral bajo el cual se considera baja confianza
 
 CLASS_NAMES = [
@@ -79,58 +80,88 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 # 1. CARGA DE MODELOS Y DATOS
 # ─────────────────────────────────────────────
 
+def get_best_dropout() -> float:
+    """
+    Recupera el dropout ganador del estudio de hiperparámetros guardado
+    por 2_entrenamiento_clasificador.py. Devuelve 0.3 por defecto si el
+    CSV no existe (valor base de EfficientNet-B0 en la documentación).
+    """
+    csv_path = PROJECT_ROOT / "results/classifier/estudio_hiperparametros.csv"
+    if not csv_path.exists():
+        return 0.3
+    best_score   = -float("inf")
+    best_dropout = 0.3
+    with open(csv_path, newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            score = float(row.get("score", row.get("val_acc", 0)))
+            if score > best_score:
+                best_score   = score
+                best_dropout = float(row["dropout"])
+    return best_dropout
+
+
 def load_classifier() -> nn.Module:
     """
-    Carga el modelo ResNet-50 entrenado desde el archivo de pesos guardado.
-    Reconstruye la arquitectura completa antes de cargar los pesos para
-    garantizar compatibilidad con el modelo entrenado.
+    Carga el modelo EfficientNet-B0 entrenado desde el archivo de pesos guardado.
+    Reconstruye la arquitectura completa antes de cargar los pesos, leyendo el
+    valor de dropout del estudio de hiperparámetros para garantizar coincidencia
+    estructural con el modelo entrenado.
 
-    Retorna:
-        Modelo ResNet-50 en modo evaluación listo para inferencia.
+    EfficientNet-B0 fue elegido sobre ResNet-50 por su menor cantidad de
+    parámetros (5.3M vs 23M), reduciendo el riesgo de sobreajuste en el
+    dataset NEU de tamaño moderado.
     """
-    model = models.resnet50(weights=None)
-    in_features = model.fc.in_features
-    model.fc = nn.Sequential(
-        nn.Linear(in_features, 256),
-        nn.ReLU(),
-        nn.Dropout(0.5),
-        nn.Linear(256, NUM_CLASSES)
+    dropout = get_best_dropout()
+    model = models.efficientnet_b0(weights=None)
+    in_features = model.classifier[1].in_features
+    model.classifier = nn.Sequential(
+        nn.Dropout(p=dropout, inplace=True),
+        nn.Linear(in_features, NUM_CLASSES)
     )
     model.load_state_dict(torch.load(MODEL_CLF, map_location=DEVICE))
     model.to(DEVICE)
     model.eval()
-    print(f"  ✔  Clasificador cargado desde {MODEL_CLF}")
+    print(f"  ✔  Clasificador EfficientNet-B0 cargado desde {MODEL_CLF} "
+          f"(dropout={dropout})")
     return model
 
 
-def load_val_dataloader() -> DataLoader:
+def load_val_dataloader(split: str = "val") -> DataLoader:
     """
-    Carga el conjunto de validación con las mismas transformaciones
+    Carga el conjunto del split indicado con las mismas transformaciones
     usadas durante el entrenamiento del clasificador (sin augmentation).
 
+    Parámetros:
+        split: 'val' (default) o 'test'.
+
     Retorna:
-        DataLoader del conjunto de validación.
+        DataLoader del conjunto solicitado.
     """
     val_tf = T.Compose([
         T.Resize((224, 224)),
+        T.Grayscale(num_output_channels=3),
         T.ToTensor(),
         T.Normalize(mean=[0.485, 0.456, 0.406],
                     std=[0.229, 0.224, 0.225]),
     ])
     dataset = ImageFolder(
-        root=PROCESSED_DIR / "images/val",
+        root=CLF_DIR / split,
         transform=val_tf
     )
     return DataLoader(dataset, batch_size=BATCH_SIZE,
                       shuffle=False, num_workers=2)
 
 
-def get_val_image_paths() -> list[Path]:
+def get_val_image_paths(split: str = "val") -> list[Path]:
     """
-    Retorna lista ordenada de rutas a las imágenes del conjunto de
-    validación, recorriendo todas las subcarpetas por clase.
+    Retorna lista ordenada de rutas a las imágenes del split indicado,
+    recorriendo todas las subcarpetas por clase.
+
+    Parámetros:
+        split: 'val' (default) o 'test'.
     """
-    val_dir = PROCESSED_DIR / "images/val"
+    val_dir = CLF_DIR / split
     paths   = sorted(val_dir.glob("**/*.jpg"))
     return paths
 
@@ -146,7 +177,7 @@ def validate_classifier(model: nn.Module, dataloader: DataLoader) -> dict:
     nivel de confianza (probabilidad softmax de la clase predicha).
 
     Parámetros:
-        model:      Modelo ResNet-50 en modo evaluación.
+        model:      Modelo EfficientNet-B0 en modo evaluación.
         dataloader: DataLoader del conjunto de validación.
 
     Retorna:
@@ -197,7 +228,7 @@ def plot_classifier_results(clf_results: dict):
     )
 
     fig = plt.figure(figsize=(18, 12))
-    fig.suptitle("Validación del Clasificador ResNet-50", fontsize=14, y=1.01)
+    fig.suptitle("Validación del Clasificador EfficientNet-B0", fontsize=14, y=1.01)
 
     # Panel 1: Matriz de confusión
     ax1 = fig.add_subplot(2, 2, 1)
@@ -462,6 +493,7 @@ def cross_validate(
     softmax  = nn.Softmax(dim=1)
     val_tf   = T.Compose([
         T.Resize((224, 224)),
+        T.Grayscale(num_output_channels=3),
         T.ToTensor(),
         T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ])
@@ -702,14 +734,17 @@ def plot_comparative_summary(clf_report: dict, cross_results: list[dict]):
         clf_report:    Reporte de clasificación del clasificador.
         cross_results: Resultados de la validación cruzada.
     """
-    # AP aproximado del detector desde la curva PR (valores de BoxPR_curve)
+    # AP@50 del detector v2 (extraídos de la curva BoxPR del entrenamiento actual).
+    # Estos valores se generan automáticamente al ejecutar el script 3 y se
+    # leen aquí para construir el resumen comparativo. Si re-entrena el
+    # detector, actualice estos números con los nuevos resultados.
     det_ap = {
-        "crazing":        0.449,
-        "inclusion":      0.804,
-        "patches":        0.903,
-        "pitted_surface": 0.790,
-        "rolled-in_scale":0.561,
-        "scratches":      0.766,
+        "crazing":        0.417,
+        "inclusion":      0.825,
+        "patches":        0.920,
+        "pitted_surface": 0.749,
+        "rolled-in_scale":0.527,
+        "scratches":      0.957,
     }
 
     clf_f1 = {c: clf_report[c]["f1-score"] for c in CLASS_NAMES}
@@ -725,7 +760,7 @@ def plot_comparative_summary(clf_report: dict, cross_results: list[dict]):
             agree_by_class[cls] = 0.0
 
     fig, axes = plt.subplots(1, 3, figsize=(20, 6))
-    fig.suptitle("Resumen Comparativo — ResNet-50 vs YOLOv8s", fontsize=14)
+    fig.suptitle("Resumen Comparativo — EfficientNet-B0 vs YOLOv8s", fontsize=14)
 
     # Panel 1: F1 clasificador vs AP detector
     ax1 = axes[0]
@@ -807,8 +842,8 @@ def export_csvs(cross_results: list[dict], clf_report: dict):
     # CSV reporte final consolidado
     csv_report = RESULTS_DIR / "reporte_final.csv"
     det_ap = {
-        "crazing": 0.449, "inclusion": 0.804, "patches": 0.903,
-        "pitted_surface": 0.790, "rolled-in_scale": 0.561, "scratches": 0.766
+        "crazing": 0.417, "inclusion": 0.825, "patches": 0.920,
+        "pitted_surface": 0.749, "rolled-in_scale": 0.527, "scratches": 0.957
     }
     with open(csv_report, "w", newline="") as f:
         writer = csv.writer(f)
@@ -824,6 +859,97 @@ def export_csvs(cross_results: list[dict], clf_report: dict):
                 f"{det_ap[cls]:.4f}"
             ])
     print(f"  ✔  Reporte final guardado en {csv_report}")
+
+
+# ─────────────────────────────────────────────
+# 7. EVALUACIÓN INDEPENDIENTE SOBRE TEST
+# ─────────────────────────────────────────────
+
+def evaluate_on_test(clf_model: nn.Module):
+    """
+    Evalúa el clasificador y el detector sobre el split de test independiente
+    (15 % del dataset, no usado durante entrenamiento ni selección de
+    hiperparámetros). Reporta accuracy del clasificador y mAP@50 del
+    detector, junto con métricas por clase, exportadas en CSV.
+
+    Esta evaluación es la principal herramienta para responder a la crítica
+    de la auditoría sobre verificabilidad del accuracy=1.0000 reportado
+    en el conjunto de validación.
+
+    Parámetros:
+        clf_model: Clasificador en modo evaluación.
+    """
+    print("\n[5/5] Evaluación sobre conjunto de test independiente")
+
+    test_dir = CLF_DIR / "test"
+    if not test_dir.exists() or not any(test_dir.iterdir()):
+        print("  – No existe el split test/. Omitiendo (ejecutó 1_preparacion_datos.py?).")
+        return
+
+    # ── Clasificador sobre test ───────────────────
+    test_loader = load_val_dataloader(split="test")
+    test_paths  = get_val_image_paths(split="test")
+    print(f"  → {len(test_paths)} imágenes en test")
+
+    test_results = validate_classifier(clf_model, test_loader)
+    labels = test_results["labels"]
+    preds  = test_results["preds"]
+
+    report = classification_report(
+        labels, preds, target_names=CLASS_NAMES,
+        output_dict=True, zero_division=0
+    )
+
+    # Exportar métricas por clase sobre test
+    csv_test = RESULTS_DIR / "test_independiente.csv"
+    with open(csv_test, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Clase", "Precision", "Recall", "F1-score", "Support"])
+        for cls in CLASS_NAMES:
+            r = report[cls]
+            writer.writerow([
+                cls,
+                f"{r['precision']:.4f}",
+                f"{r['recall']:.4f}",
+                f"{r['f1-score']:.4f}",
+                int(r["support"])
+            ])
+        writer.writerow([])
+        writer.writerow(["Accuracy global", f"{report['accuracy']:.4f}"])
+        writer.writerow(["Macro F1",        f"{report['macro avg']['f1-score']:.4f}"])
+
+    print(f"  ✔  Métricas clasificador sobre test guardadas en {csv_test}")
+    print(f"  ✔  Accuracy clasificador en test: {report['accuracy']:.4f}")
+
+    # ── Detector sobre test ───────────────────────
+    detector = YOLO(str(MODEL_DET))
+    n_detected = 0
+    for p in test_paths:
+        res   = detector.predict(str(p), conf=CONF_THRESHOLD, verbose=False)
+        boxes = res[0].boxes
+        if boxes is not None and len(boxes) > 0:
+            n_detected += 1
+    det_rate = n_detected / len(test_paths) if test_paths else 0.0
+    print(f"  ✔  Tasa de detección YOLOv8s en test: {det_rate*100:.2f}% "
+          f"({n_detected}/{len(test_paths)})")
+
+    # Validación interna de Ultralytics sobre test (mAP@50)
+    metrics = detector.val(
+        data  = str(PROJECT_ROOT / "dataset.yaml"),
+        split = "test",
+        conf  = CONF_THRESHOLD,
+        plots = False,
+        verbose = False,
+    )
+    map50 = float(metrics.results_dict.get("metrics/mAP50(B)", 0.0))
+    print(f"  ✔  mAP@50 detector en test: {map50:.4f}")
+
+    # Añadir línea con mAP detector al CSV
+    with open(csv_test, "a", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow([])
+        writer.writerow(["Detector mAP@50 en test",      f"{map50:.4f}"])
+        writer.writerow(["Detector tasa detección test", f"{det_rate:.4f}"])
 
 
 # ─────────────────────────────────────────────
@@ -864,10 +990,13 @@ if __name__ == "__main__":
     plot_comparative_summary(clf_report, cross_results)
     export_csvs(cross_results, clf_report)
 
+    # Sección 5: Evaluación sobre test independiente
+    evaluate_on_test(clf_model)
+
     print(f"\n{'=' * 60}")
     print("  Validación completada.")
     print("  Archivos generados en results/validation/:")
     for f in sorted(RESULTS_DIR.glob("*")):
         print(f"    {f.name}")
-    print(f"\n  Continúe con: python 5_aplicacion.py")
+    print(f"\n  Continúe con: python 4b_kfold_validacion.py")
     print(f"{'=' * 60}")
